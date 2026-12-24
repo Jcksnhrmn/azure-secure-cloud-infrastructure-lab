@@ -2,6 +2,7 @@
 
 **Author:** Jackson Harmon  
 **Project period:** December 2026  
+**Status:** Completed (lab implementation, testing and documentation)  
 **Scope:** Personal, hands-on cloud security and systems engineering lab
 
 ## Overview
@@ -23,7 +24,7 @@ flowchart TD
     F -->|"TCP 80"| W["Nginx web server"]
     W --> L["Nginx access and error logs"]
     M["Azure Monitor: VM host metrics"] -.-> V["vm-web-lab"]
-    subgraph AZ["Azure virtual network: vnet-cloud-lab"]
+    subgraph AZ["vnet-cloud-lab / snet-web (10.0.1.0/24)"]
         S
         N
         subgraph V["Ubuntu virtual machine"]
@@ -35,7 +36,13 @@ flowchart TD
     end
 ```
 
-The diagram represents the tested lab configuration, not a production reference architecture. Azure network security groups (NSGs) filter traffic before it reaches Ubuntu's host firewall. Nginx then serves authorized HTTP requests. Azure Monitor and Linux application logs provide complementary visibility. Actual public and private IP addresses are intentionally omitted.
+The diagram represents the tested lab configuration, not a production reference architecture. Azure network security groups (NSGs) filter traffic before it reaches Ubuntu's host firewall. Nginx then serves authorized HTTP requests. Azure Monitor and Linux application logs provide complementary visibility. Actual public IP addresses and individual private host addresses are intentionally omitted.
+
+**Azure resource visualizer:**
+
+![Deployed resource relationships](resource-architecture.png)
+
+The Azure-generated view shows the VM, OS disk, NIC, virtual network, public IP resource, NSG, and SSH key resource.
 
 ## Environment
 
@@ -44,11 +51,11 @@ The diagram represents the tested lab configuration, not a production reference 
 | Subscription | Azure for Students |
 | Resource group | `rg-cloud-engineering-lab` |
 | Virtual network | `vnet-cloud-lab` |
-| Subnet | Lab subnet inside the virtual network |
+| Subnet | `snet-web` — `10.0.1.0/24` |
 | Network security group | `nsg-web-lab` |
 | Virtual machine | `vm-web-lab` |
 | VM region | Spain Central |
-| VM size | `Standard_B2ts_v2` |
+| VM size | `Standard_B2ts_v2` (2 vCPUs, 1 GiB RAM) |
 | Operating system | Ubuntu Server 24.04 LTS |
 | Remote access | OpenSSH with SSH-key authentication |
 | Host firewall | Uncomplicated Firewall (UFW) |
@@ -79,7 +86,19 @@ Configured the Azure NSG and Linux UFW separately, so traffic had to satisfy bot
 
 The HTTP NSG rule was initially named `Allow-HTTP-Internet`, then narrowed to the approved source address for testing. Azure's built-in NSG rules were retained. The UFW OpenSSH profile did not independently restrict SSH by source IP; the Azure NSG provided that restriction for the tested external path.
 
-SSH was configured to use key authentication with password login disabled, and root password authentication restricted. I verified remote access after the configuration work. This does not claim that all direct root logins were disabled or that every possible inbound path was tested.
+I verified the effective SSH configuration with `sudo sshd -T` and confirmed the following settings in the final capture on December 23, 2026:
+
+| Setting | Effective value |
+|---|---|
+| `port` | `22` |
+| `permitrootlogin` | `no` |
+| `pubkeyauthentication` | `yes` |
+| `passwordauthentication` | `no` |
+| `maxauthtries` | `3` |
+
+UFW was active with a default inbound-deny and outbound-allow policy. Root SSH login and password-based SSH authentication were disabled. This validates the shown configuration and the tested remote access path; it does not establish that every possible inbound path was tested.
+
+![UFW and effective SSH configuration](security.png)
 
 ### 3. Deploy and validate the web service
 
@@ -93,7 +112,7 @@ systemctl is-active nginx
 curl -I http://localhost
 ```
 
-Local service verification returned `active` and HTTP `200 OK`.
+Local service verification returned `active` and HTTP `200 OK`. A final `sudo nginx -t` check confirmed that Nginx's configuration was valid. See [service validation](nginx-validation.png) and [the deployed custom webpage](nginx-webpage.png).
 
 ### 4. Test network access restrictions
 
@@ -147,12 +166,16 @@ curl -I http://localhost
 
 This controlled exercise established the importance of separating application/service availability from network access controls. It also demonstrated a straightforward service recovery and post-recovery validation workflow.
 
+![Nginx outage and successful service recovery](incident-recovery.png)
+
 ## Test results
 
 | Test | Expected | Observed | Result |
 |---|---|---|---|
 | SSH session to the VM | Remote access succeeds | Connected as `azureuser` | Pass |
 | UFW status | Active | Active | Pass |
+| SSH configuration | Key authentication enabled; root/password login disabled | Verified settings with `sshd -T` | Pass |
+| Nginx configuration | Valid | `nginx -t` succeeded | Pass |
 | Local Nginx request | HTTP 200 | HTTP 200 | Pass |
 | HTTP from approved source | Webpage loads | Loaded | Pass |
 | HTTP from separate cellular network | Access fails | Failed | Pass |
@@ -195,17 +218,23 @@ Azure IaaS, virtual networks and subnets, network security groups, Linux adminis
 
 ## Evidence and portfolio screenshots
 
-The lab session included Azure Monitor screenshots and terminal/browser test outputs. For a public repository, use redacted copies of the original evidence and optionally link them below after uploading them to a `screenshots/` folder:
+The repository includes nine screenshots of the deployed resources and validation tests. Three key captures are displayed above. The full set is available below.
 
-- Azure VM overview (resource names and VM status, with subscription and IP information masked)
-- NSG inbound rules (mask source and destination IPs)
-- UFW status and service validation
-- Custom Nginx webpage (redact its address bar)
-- Nginx log review (mask client and server IPs)
-- Four Azure Monitor metric charts
-- Outage and successful recovery terminal output
+| Evidence | What it demonstrates |
+|---|---|
+| [Resource group](resource-group.png) | Seven deployed Azure resources |
+| [Virtual machine overview](VM.png) | VM size, OS, region and deallocated state before the final evidence session |
+| [Subnet](subnet.png) | Subnet name, CIDR and associated NSG |
+| [NSG inbound rules](inbound-security-rules.png) | SSH and HTTP rule priorities, ports and protocol, and the default deny rule |
+| [Azure resource architecture](resource-architecture.png) | Azure-generated resource dependencies |
+| [Linux security configuration](security.png) | UFW policies and effective OpenSSH hardening |
+| [Nginx validation](nginx-validation.png) | Active service, valid configuration and HTTP 200 |
+| [Deployed webpage](nginx-webpage.png) | The running custom lab landing page |
+| [Incident recovery](incident-recovery.png) | Failed local HTTP during simulated outage, followed by successful service restoration |
 
-Do not publish SSH private keys, access tokens, subscription identifiers, unredacted public IP addresses, or other sensitive configuration details. This README does not contain original screenshot files.
+See [Test evidence](test-evidence.md) for redacted terminal excerpts, source-IP filtering results, Nginx log observations and recorded Azure Monitor metrics. The metrics were captured during the earlier lab session, not generated from the final screenshots.
+
+Do not publish private SSH keys, access tokens, subscription identifiers, or unredacted public IP addresses.
 
 ## Limitations and future improvements
 
@@ -215,7 +244,7 @@ Possible extensions include TLS, SSH access through a private connection or mana
 
 ## Cost management and shutdown
 
-When the lab is not being used, stop the VM through the Azure portal and confirm **Stopped (deallocated)**. Deallocation avoids ongoing VM compute charges; retained disks and networking resources may still incur charges. Review the resource group and cost management dashboard before leaving resources deployed. The current VM power state has not been independently verified for this write-up.
+When the lab is not being used, stop the VM through the Azure portal and confirm **Stopped (deallocated)**. Deallocation avoids ongoing VM compute charges; retained disks and networking resources may still incur charges. Review the resource group and cost management dashboard before leaving resources deployed. The [VM overview screenshot](VM.png) confirms deallocation before the final evidence session. The VM was restarted to collect final validation screenshots; confirm that it is deallocated again after completing the last session.
 
 ## References
 
